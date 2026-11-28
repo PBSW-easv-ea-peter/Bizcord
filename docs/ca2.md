@@ -29,6 +29,8 @@ Only Docker needs to run. Testcontainers starts Postgres and RabbitMQ.
 | 2026-11-24 | `5a61994` | `dotnet test Bizcord.slnx`, integration tests included | 216/216 passed |
 | 2026-11-24 | `5a61994` (PR #42) | Fresh clone, README steps, `docker compose up -d --build`, [`gateway-smoke-test.sh`](documentation/gateway-smoke-test.sh) and the saga [Try it](documentation/saga-file-attachment.md#try-it) | 46/46 checks passed; saga ends `Completed` (happy path) and `Failed` (quota) |
 | 2026-11-26 | `5a61994` with PRs #41, #43 and #44 merged | `dotnet test Bizcord.slnx`, integration tests included | 224/224 passed (8 new `RtcHubGuardTests`) |
+| 2026-11-28 | `4518373` | `dotnet test Bizcord.slnx`, integration tests included | 224/224 passed |
+| 2026-11-28 | `4518373` | Fresh clone, README steps, `docker compose up -d --build`, [`gateway-smoke-test.sh`](documentation/gateway-smoke-test.sh), the saga [Try it](documentation/saga-file-attachment.md#try-it) and the RTC hub through the gateway | 44/44 checks passed (the 46 above was a miscount; the script is unchanged); saga ends `Completed` and `Failed` (quota); `POST /rtc/messages` 404; hub negotiate none / member / internal-service 401 / 200 / 403; WebSocket without token 401, member via `access_token` 101 |
 
 ## Tasks
 
