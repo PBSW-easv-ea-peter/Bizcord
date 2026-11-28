@@ -14,7 +14,7 @@ The token is validated twice:
 
 | Role | Allowed |
 |---|---|
-| `member` | Chat REST endpoints, `/graphql`, files, quota and SignalR negotiate (not the WebSocket itself – see "Not covered") |
+| `member` | Chat REST endpoints, `/graphql`, files, quota, SignalR negotiate and the hub WebSocket |
 | `internal-service` | `/chat/health` (service-to-service) |
 
 - Gateway: `RouteClaimsRequirement` per route in [`Configuration/ocelot.*.json`](../../apps/api-gateway/src/ApiGateway/Configuration/).
@@ -27,6 +27,7 @@ The token is validated twice:
 |---|---|---|
 | Network | `expose` instead of `ports`: ChatService, RTC and FileService are only reachable on the Docker network | [`docker-compose.yml`](../../docker-compose.yml) |
 | Gateway | Bearer + role per route; strips `X-User-Id`, `X-UserId` and `X-Role` | `Configuration/ocelot.*.json`, [`Program.cs`](../../apps/api-gateway/src/ApiGateway/Program.cs) |
+| Gateway | RTC hub WebSocket: token and role checked before Ocelot, `?userId=` set from the token's `sub` (Ocelot's WebSocket proxy skips the route's auth) | [`RtcHubGuard.cs`](../../apps/api-gateway/src/ApiGateway/Application/Security/RtcHubGuard.cs) |
 | ChatService | JwtBearer + policies + user from token | [`JwtAuthentication.cs`](../../apps/chat-microservice/src/ChatService/Infrastructure/Web/JwtAuthentication.cs), [`Program.cs`](../../apps/chat-microservice/src/ChatService/Program.cs) |
 | Compose | Issuer pinned to `http://api-gateway`: with `Development` the gateway issued `localhost:8080` tokens that ChatService rejected | [`docker-compose.yml`](../../docker-compose.yml) |
 
@@ -58,17 +59,23 @@ The token is validated twice:
 | Inside the Docker network → ChatService, no token / member | 401 / 200 |
 | SignalR negotiate none / member, WebSocket upgrade | 401 / 200 / 101 |
 
+### RTC hub WebSocket (PR #44)
+Found while writing this document: Ocelot applies neither the `Bearer` check, the role requirement nor `AddQueriesToRequest` to a WebSocket connection, so RTC took the user from the client's own `?userId=`. Anyone who could reach `:8080` could connect as any user and receive their pushes. `RtcHubGuard` closes this.
+
+**Automated:** [`RtcHubGuardTests`](../../apps/api-gateway/tests/ApiGateway.Tests/RtcHubGuardTests.cs), Four mutants (keep the client's `userId`, forward `access_token`, guard every path, skip the role check) are each caught by a test.
+
+**Manual, full stack** via `ws://localhost:8080/rtc/hubs/chat` with the SignalR handshake, reading the user RTC logs on connect:
+
+| Token | Query | Before (24 Nov 2026) | After `RtcHubGuard` |
+|---|---|---|---|
+| Member A | none | Rejected (no `userId`) | Connected as A |
+| Member A | `?userId=B` | Connected as B | Connected as A |
+| None | `?userId=B` | Connected as B | 401 |
+| Invalid | `?userId=B` | Connected as B | 401 |
+| `internal-service` | `?userId=B` | – | 403 |
+| Member A as `?access_token=` | `?userId=B` | – | Connected as A, token not in RTC's logs |
+
 ## Not covered
-- **The RTC WebSocket is not protected through the gateway.** Ocelot applies neither the `Bearer` check, the role requirement nor `AddQueriesToRequest` to the WebSocket connection, so RTC takes the user from the client's own `?userId=`. Tested on 24 Nov 2026 via `ws://localhost:8080/rtc/hubs/chat` with the SignalR handshake, reading the `UserId` RTC logs on connect:
-
-  | Token | Query | RTC connected as |
-  |---|---|---|
-  | Valid, user A | none | Rejected (no `userId`) |
-  | Valid, user A | `?userId=B` | B |
-  | None | `?userId=B` | B |
-  | Invalid | `?userId=B` | B |
-
-  Anyone who can reach `:8080` can connect as any user and receive their pushes. The HTTP negotiate call is protected (401 without a token); the WebSocket upgrade is not.
 - FileService and RTC do not validate the JWT themselves; they trust the gateway and rely on network isolation only.
 - RabbitMQ traffic between services is not token-protected.
 - A message push over the WebSocket was not tested end to end.
