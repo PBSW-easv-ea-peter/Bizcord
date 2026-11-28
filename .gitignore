@@ -365,3 +365,6 @@ FodyWeavers.xsd
 
 # Local environment (secrets) - copy from .env.example
 .env
+
+# Ocelot merges Configuration/ocelot.*.json into this file at startup
+apps/api-gateway/src/ApiGateway/Configuration/ocelot.json
