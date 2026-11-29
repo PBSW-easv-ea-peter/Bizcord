@@ -131,13 +131,15 @@ dotnet test Bizcord.slnx       # Postgres and RabbitMQ are started by Testcontai
 | --- | --- |
 | Web frontend | http://localhost:8084 |
 | API gateway (Swagger, token faucet) | http://localhost:8080/swagger |
-| ChatService API (Swagger) | http://localhost:8081/swagger |
-| ChatService GraphQL (Nitro) | http://localhost:8081/graphql |
-| RTC (SignalR hub) | http://localhost:8082/hubs/chat?userId={uuid} |
-| FileService API (Swagger) | http://localhost:8083/swagger |
+| ChatService REST, through the gateway | http://localhost:8080/chats/… with `Authorization: Bearer <member token>` |
+| ChatService GraphQL, through the gateway | `POST` http://localhost:8080/graphql with a member token – see [graphql.md](documentation/graphql.md) |
+| RTC (SignalR hub), through the gateway | ws://localhost:8080/rtc/hubs/chat?access_token={member token} |
+| FileService, through the gateway | http://localhost:8080/files, http://localhost:8080/quota with a member token |
 | RabbitMQ management | http://localhost:15672 (guest/guest) |
 | Vault UI | http://localhost:8200 |
 | Manual requests | [`ChatService.http`](../apps/chat-microservice/src/ChatService/ChatService.http) |
+
+ChatService (8081), RTC (8082) and FileService (8083) are not published on the host since week 45 ([East/West security](documentation/east-west-security.md)), so their own Swagger pages and Nitro are only reachable inside the Docker network. Tokens come from the gateway's faucet (`POST http://localhost:8080/faucet`).
 
 Don't run the compose files under `apps/` at the same time – they use the same ports.
 

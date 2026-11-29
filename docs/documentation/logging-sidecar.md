@@ -1,6 +1,6 @@
 # Logging sidecar – design choices
 
-Week 47: collect logs from ChatService and RTC with a Fluentd container, without the services knowing where their logs end up.
+Week 47: collect logs from ChatService, FileService and RTC with a Fluentd container, without the services knowing where their logs end up.
 
 ## Context
 
