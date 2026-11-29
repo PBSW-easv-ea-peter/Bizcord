@@ -40,10 +40,16 @@ The current setup does not move 1:1 to Kubernetes: a container in a pod cannot r
 
 ChatService is only reachable through the API gateway on `:8080` (week 45), so the test chat is created there with a `member` token from the faucet.
 
+The services need some seconds after `up` before the gateway can reach them, so the block retries until the chat is created (201). Fluentd picks up the line a few seconds later, and other lines (e.g. Npgsql's harmless `libgssapi_krb5` warning) can arrive in between, so we wait and grep instead of reading the last few lines.
+
 ```bash
 docker compose up -d --build
 TOKEN=$(curl -s -X POST localhost:8080/faucet -H "Content-Type: application/json" \
   -d '{"claims":{"sub":"11111111-1111-1111-1111-111111111111","role":"member"}}' | sed -E 's/.*"value":"([^"]+)".*/\1/')
-curl -s -X POST localhost:8080/chats/group -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"title":"Sidecar test"}'
-docker compose logs --tail 5 fluentd   # expect a line with "Service":"ChatService" and "Message":"Group chat created."
+until [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:8080/chats/group \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"title":"Sidecar test"}')" = 201 ]; do
+  echo "Waiting for ChatService..."; sleep 3
+done
+sleep 5
+docker compose logs fluentd | grep '"Group chat created."'   # expect a line with "Service":"ChatService"
 ```
