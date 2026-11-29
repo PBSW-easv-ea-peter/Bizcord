@@ -201,7 +201,7 @@ Errors are returned as `errors[].extensions.code`. Known domain errors are mappe
 | Code | REST equivalent | How to trigger it |
 |---|---|---|
 | HTTP `401` / `403` (not a GraphQL error) | 401 / 403 | No or invalid token / a token without `role: member` – rejected by the gateway before GraphQL runs |
-| `UNAUTHENTICATED` | – | Not reachable through the gateway: every accepted token has a `sub`, which becomes `X-User-Id`. Kept as a guard in `RequireUserId()` |
+| `UNAUTHENTICATED` | – | A `member` token without a `sub` claim (the faucet issues exactly the claims you ask for): no caller to set as `X-User-Id`. Normal tokens always have one |
 | `FORBIDDEN` | 403 | Bob reads or sends in a chat without being a participant; Bob edits or deletes Alice's message |
 | `NOT_FOUND` | 404 | Unknown `chatId`, or `before`/`messageId` not in the chat |
 | `BAD_REQUEST` | 400 | `sendMessage` or `editMessage` with `"content": ""` |

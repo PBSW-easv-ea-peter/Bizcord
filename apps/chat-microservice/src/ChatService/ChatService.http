@@ -1,7 +1,7 @@
 ### ChatService - manual testing through the API gateway (docker compose up from the repo root).
 # ChatService is not published on the host (week 45 East/West): every call goes through the gateway on :8080
 # with a member token from the gateway's faucet. The caller is the token's sub - an X-User-Id header is ignored.
-# Run the two faucet requests first; the tokens are valid for a few hours.
+# Run the two faucet requests first; the tokens are valid for 5 hours (Jwt:ExpiryHours in the gateway).
 @host = http://localhost:8080
 @alice = 11111111-1111-1111-1111-111111111111
 @bob = 22222222-2222-2222-2222-222222222222
