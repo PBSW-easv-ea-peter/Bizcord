@@ -1,13 +1,33 @@
-### ChatService - manual testing. Docker (docker compose up from the repo root): port 8081.
-# With dotnet run --project src/ChatService: change @host to http://chatservice.dev.localhost:5031
-@host = http://localhost:8081
+### ChatService - manual testing through the API gateway (docker compose up from the repo root).
+# ChatService is not published on the host (week 45 East/West): every call goes through the gateway on :8080
+# with a member token from the gateway's faucet. The caller is the token's sub - an X-User-Id header is ignored.
+# Run the two faucet requests first; the tokens are valid for 5 hours (Jwt:ExpiryHours in the gateway).
+@host = http://localhost:8080
 @alice = 11111111-1111-1111-1111-111111111111
 @bob = 22222222-2222-2222-2222-222222222222
+
+### Token for Alice
+# @name aliceFaucet
+POST {{host}}/faucet
+Content-Type: application/json
+
+{ "claims": { "sub": "{{alice}}", "role": "member" } }
+
+### Token for Bob
+# @name bobFaucet
+POST {{host}}/faucet
+Content-Type: application/json
+
+{ "claims": { "sub": "{{bob}}", "role": "member" } }
+
+###
+@aliceToken = {{aliceFaucet.response.body.$.value}}
+@bobToken = {{bobFaucet.response.body.$.value}}
 
 ### Create group (Alice becomes Owner)
 # @name createGroup
 POST {{host}}/chats/group
-X-User-Id: {{alice}}
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 
 { "title": "Team" }
@@ -17,7 +37,7 @@ Content-Type: application/json
 
 ### Add Bob
 POST {{host}}/chats/{{chatId}}/participants
-X-User-Id: {{alice}}
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 
 { "userId": "{{bob}}" }
@@ -25,7 +45,7 @@ Content-Type: application/json
 ### Bob sends a message
 # @name send
 POST {{host}}/chats/{{chatId}}/messages
-X-User-Id: {{bob}}
+Authorization: Bearer {{bobToken}}
 Content-Type: application/json
 
 { "content": "Hej Alice" }
@@ -35,30 +55,37 @@ Content-Type: application/json
 
 ### Alice fetches messages (newest first)
 GET {{host}}/chats/{{chatId}}/messages?limit=20
-X-User-Id: {{alice}}
+Authorization: Bearer {{aliceToken}}
 
 ### Bob edits the message
 PUT {{host}}/chats/{{chatId}}/messages/{{messageId}}
-X-User-Id: {{bob}}
+Authorization: Bearer {{bobToken}}
 Content-Type: application/json
 
 { "content": "Hej Alice!" }
 
 ### Alice marks up to and including the message as seen
 POST {{host}}/chats/{{chatId}}/messages/{{messageId}}/seen
-X-User-Id: {{alice}}
+Authorization: Bearer {{aliceToken}}
 
-### Bob ser receipts
+### Bob sees receipts
 GET {{host}}/chats/{{chatId}}/messages/{{messageId}}/receipts
-X-User-Id: {{bob}}
+Authorization: Bearer {{bobToken}}
+
+### Alice reads the chat and its messages with GraphQL (docs/documentation/graphql.md)
+POST {{host}}/graphql
+Authorization: Bearer {{aliceToken}}
+Content-Type: application/json
+
+{ "query": "query($chatId: UUID!) { chat(chatId: $chatId) { title messages(limit: 5) { id content } } }", "variables": { "chatId": "{{chatId}}" } }
 
 ### Bob deletes the message (soft delete, idempotent - 204 every time)
 DELETE {{host}}/chats/{{chatId}}/messages/{{messageId}}
-X-User-Id: {{bob}}
+Authorization: Bearer {{bobToken}}
 
 ### Direct chat (idempotent: 201 the first time, then 200)
 POST {{host}}/chats/direct
-X-User-Id: {{alice}}
+Authorization: Bearer {{aliceToken}}
 Content-Type: application/json
 
 { "otherUserId": "{{bob}}" }

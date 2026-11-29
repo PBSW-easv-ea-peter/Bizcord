@@ -5,7 +5,7 @@ Week 47: a GraphQL layer (HotChocolate) in ChatService, next to REST, on top of 
 ## Contents
 
 - [Endpoint and Nitro](#endpoint-and-nitro)
-- [Identifying the caller: `X-User-Id`](#identifying-the-caller-x-user-id)
+- [Identifying the caller: a token from the faucet](#identifying-the-caller-a-token-from-the-faucet)
 - [Test data: where `chatId` and `messageId` come from](#test-data-where-chatid-and-messageid-come-from)
 - [Test scenarios](#test-scenarios)
 - [Error codes](#error-codes)
@@ -16,53 +16,59 @@ Week 47: a GraphQL layer (HotChocolate) in ChatService, next to REST, on top of 
 
 | | URL |
 |---|---|
-| Docker (`docker compose up -d --build`) | `http://localhost:8081/graphql` |
-| Schema as SDL | `http://localhost:8081/graphql?sdl` |
+| Docker (`docker compose up -d --build`), through the API gateway | `POST http://localhost:8080/graphql` |
 
-Open the endpoint in a browser to get **Nitro**, HotChocolate's GraphQL IDE. Nitro has three panes you need:
+ChatService is not published on the host (week 45, [East/West security](east-west-security.md)), so GraphQL is only reachable through the gateway, and only with a `member` token.
 
-- **Operation** – the query or mutation.
-- **Variables** – a JSON object with the values for `$chatId` etc.
-- **Headers** – a JSON object, see below.
+Every request is an HTTP `POST` with a JSON body `{ "query": "...", "variables": { ... } }`. Once the token is accepted, the response is HTTP 200 – errors are reported in the `errors` array, not as status codes. A missing or invalid token is rejected before GraphQL runs: `401` from the gateway, `403` with a token without `role: member`.
 
-The schema can be browsed without a header (introspection does not need a caller).
+**No Nitro or `?sdl` through the gateway.** HotChocolate serves its IDE (Nitro) and the SDL on `GET /graphql`, and the gateway only routes `POST` – the allowlist in [gateway choice 4](gateway-design-choices.md). Use curl, `ChatService.http`, or a standalone GraphQL client (e.g. Postman) pointed at `http://localhost:8080/graphql` with the `Authorization` header. Introspection is a `POST` and works with a token, so such clients can still load the schema. The schema is also printed [below](#schema).
 
-Every request is an HTTP `POST` with a JSON body `{ "query": "...", "variables": { ... } }`. The response is always HTTP 200 – errors are reported in the `errors` array, not as status codes.
+## Identifying the caller: a token from the faucet
 
-## Identifying the caller: `X-User-Id`
+The caller is the `sub` of the JWT. The gateway sets `X-User-Id` from the token, and ChatService overwrites it again from its own validated token, so a header the client sends is ignored. `UserIdInterceptor` still reads `X-User-Id`, but that value now always comes from the token.
 
-Like REST, GraphQL reads the caller from the `X-User-Id` header (until JWT replaces it – then only `UserIdInterceptor.cs` changes). The test users from `apps/chat-microservice/src/ChatService/ChatService.http`:
+The test users (also in `apps/chat-microservice/src/ChatService/ChatService.http`):
 
 | User | Id |
 |---|---|
 | alice | `11111111-1111-1111-1111-111111111111` |
 | bob | `22222222-2222-2222-2222-222222222222` |
 
-In Nitro's **Headers** pane:
+Get a token from the gateway's faucet:
 
-```json
-{ "X-User-Id": "11111111-1111-1111-1111-111111111111" }
+```bash
+ALICE=$(curl -s -X POST http://localhost:8080/faucet -H "Content-Type: application/json" \
+  -d '{"claims":{"sub":"11111111-1111-1111-1111-111111111111","role":"member"}}' | sed -E 's/.*"value":"([^"]+)".*/\1/')
+BOB=$(curl -s -X POST http://localhost:8080/faucet -H "Content-Type: application/json" \
+  -d '{"claims":{"sub":"22222222-2222-2222-2222-222222222222","role":"member"}}' | sed -E 's/.*"value":"([^"]+)".*/\1/')
 ```
 
-With curl: `-H "X-User-Id: 11111111-1111-1111-1111-111111111111"`.
+Send it as `-H "Authorization: Bearer $ALICE"`. In a GraphQL client, the header is `{ "Authorization": "Bearer <token>" }`.
 
-A missing or invalid header gives `UNAUTHENTICATED`. If you get that with a header set, check the value for typos and spaces – it must parse as a Guid.
+A GraphQL request with curl:
+
+```bash
+curl -s -X POST http://localhost:8080/graphql \
+  -H "Authorization: Bearer $ALICE" -H "Content-Type: application/json" \
+  -d '{"query":"query($chatId: UUID!) { chat(chatId: $chatId) { id title } }","variables":{"chatId":"<chatId>"}}'
+```
 
 ## Test data: where `chatId` and `messageId` come from
 
-GraphQL cannot create chats or add participants (deliberately – see [Design choices](#design-choices)). Create them with REST, either with the first three requests in `ChatService.http` (set `@host = http://localhost:8081`) or with curl:
+GraphQL cannot create chats or add participants (deliberately – see [Design choices](#design-choices)). Create them with REST through the gateway, either with the faucet and the first requests in `ChatService.http` or with curl (tokens from [above](#identifying-the-caller-a-token-from-the-faucet)):
 
 ```bash
 # 1. Alice creates a group – copy "id" from the response: that is the chatId
-curl -s -X POST http://localhost:8081/chats/group \
+curl -s -X POST http://localhost:8080/chats/group \
   -H "Content-Type: application/json" \
-  -H "X-User-Id: 11111111-1111-1111-1111-111111111111" \
+  -H "Authorization: Bearer $ALICE" \
   -d '{"title":"GraphQL test"}'
 
 # 2. Alice adds Bob (optional – needed to test Bob as a participant)
-curl -s -X POST http://localhost:8081/chats/<chatId>/participants \
+curl -s -X POST http://localhost:8080/chats/<chatId>/participants \
   -H "Content-Type: application/json" \
-  -H "X-User-Id: 11111111-1111-1111-1111-111111111111" \
+  -H "Authorization: Bearer $ALICE" \
   -d '{"userId":"22222222-2222-2222-2222-222222222222"}'
 ```
 
@@ -70,7 +76,7 @@ Messages can then be sent with the `sendMessage` mutation below. The `messageId`
 
 ## Test scenarios
 
-All examples use alice's header unless stated otherwise. Replace `<chatId>` and `<messageId>` with your own values.
+All examples use alice's token unless stated otherwise. Replace `<chatId>` and `<messageId>` with your own values.
 
 ### 1. Read a chat
 
@@ -194,13 +200,14 @@ Errors are returned as `errors[].extensions.code`. Known domain errors are mappe
 
 | Code | REST equivalent | How to trigger it |
 |---|---|---|
-| `UNAUTHENTICATED` | 400 (missing header) | Any operation without `X-User-Id` |
+| HTTP `401` / `403` (not a GraphQL error) | 401 / 403 | No or invalid token / a token without `role: member` – rejected by the gateway before GraphQL runs |
+| `UNAUTHENTICATED` | – | A `member` token without a `sub` claim (the faucet issues exactly the claims you ask for): no caller to set as `X-User-Id`. Normal tokens always have one |
 | `FORBIDDEN` | 403 | Bob reads or sends in a chat without being a participant; Bob edits or deletes Alice's message |
 | `NOT_FOUND` | 404 | Unknown `chatId`, or `before`/`messageId` not in the chat |
 | `BAD_REQUEST` | 400 | `sendMessage` or `editMessage` with `"content": ""` |
 | `CONFLICT` | 409 | `editMessage` on a deleted message |
 
-Example – bob reading alice's chat (header `22222222-...`, scenario 1):
+Example – bob reading alice's chat (bob's token, scenario 1):
 
 ```json
 {
@@ -240,13 +247,13 @@ type ChatResponse {
 }
 ```
 
-Full SDL: `http://localhost:8081/graphql?sdl`.
+The full schema can be loaded with an introspection query (`POST`, with a token) – `GET /graphql?sdl` is not routed by the gateway.
 
 ## Design choices
 
 **BFF-style layer next to REST, same application services.** The resolvers are as thin as the controllers: read the caller, call the application service, map to the contract records. Validation, authorization and event publishing stay in one place, so a message sent via GraphQL behaves exactly like one sent via REST.
 
-**The caller is read once per request.** `UserIdInterceptor` puts the header value in global state; resolvers call `RequireUserId()`. A missing header is not an error in the interceptor, because schema introspection (Nitro) must work without a user.
+**The caller is read once per request.** `UserIdInterceptor` puts the `X-User-Id` value in global state; resolvers call `RequireUserId()`. Since week 45 ChatService sets that header from the validated token (`JwtAuthentication.UseUserFromToken`), so the interceptor did not have to change when JWT came in. A missing header is not an error in the interceptor; it was meant to let introspection run without a user, but `/graphql` now requires a `member` token for every request.
 
 **`messages` is a type extension, not a property on `ChatResponse`.** The REST contract is unchanged, and the message query only runs when the client selects the field – the client decides the shape of the response, which is the main point of GraphQL over REST.
 
