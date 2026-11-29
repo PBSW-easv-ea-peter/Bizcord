@@ -59,7 +59,7 @@ docker compose up -d --build
 
 Frontenden taler kun med API-gatewayen. Se [apps/web/README.md](apps/web/README.md).
 
-Logging (Fluentd-sidecar)
+### Logging (Fluentd-sidecar)
 
 Alle services logger JSON til stdout (libs/Bizcord.Logging). En Fluentd-container læser Dockers logfiler, beholder kun linjer fra services, der har meldt sig til, og skriver dem samlet til sin egen konsol.
 
@@ -78,7 +78,7 @@ En ny service melder sig til ved at tilføje dette i docker-compose.yml:
 ```
 Konfiguration: fluentd/fluent.conf. Designvalg: docs/documentation/logging-sidecar.md
 
-GraphQL (ChatService)
+### GraphQL (ChatService)
 
 ChatService har et GraphQL-lag ved siden af REST, bygget på de samme application services. Kald går gennem gatewayen: `POST http://localhost:8080/graphql` med `Authorization: Bearer <member-token>` fra `POST /faucet`. Brugeren er tokenets `sub`.
 
