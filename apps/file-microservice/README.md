@@ -18,7 +18,7 @@ tests/FileService.Tests/   xUnit (Testcontainers Postgres)
 ```
 
 ## Run
-Part of the root compose: `docker compose up -d --build` → http://localhost:8083/swagger, FileDB on port 5434.
+Part of the root compose: `docker compose up -d --build`. FileService is not published on the host (week 45): call it through the API gateway on http://localhost:8080 (`/files`, `/files/{fileId}`, `/quota`) with a `member` token from the gateway's faucet. FileDB is on port 5434.
 
 Locally: start `filedb` and `rabbitmq` from the root compose, then `dotnet run --project src/FileService`.
 
