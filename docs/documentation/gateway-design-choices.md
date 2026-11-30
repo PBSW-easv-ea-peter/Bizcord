@@ -33,10 +33,15 @@ The gateway gets its JWT signing key from Vault at startup. First-time setup is 
 | `message-receipts` | `/chats/{chatId}/messages/{messageId}/receipts` | GET | ChatService, same path | `member` |
 | `health` | `/chat/health` | GET | ChatService `/health` | `internal-service` |
 | *aggregate* | `/chats/{chatId}/overview` | GET | `chat` + `messages` | `member` |
-| `rtc-messages-post` | `/rtc/messages` | POST | RTC `/api/messages` | `member` |
+| `file-messages` | `/chats/{chatId}/file-messages` | POST | ChatService, same path | `member` |
+| `file-message-saga` | `/chats/{chatId}/file-messages/{sagaId}` | GET | ChatService, same path | `member` |
+| `graphql` | `/graphql` | POST | ChatService `/graphql` | `member` |
+| `files-upload` | `/files` | POST | FileService `/files` | `member` |
+| `file` | `/files/{fileId}` | GET | FileService `/files/{fileId}` | `member` |
+| `quota` | `/quota` | GET | FileService `/quota` | `member` |
 | `rtc-hub` | `/rtc/hubs/chat/{everything}` | all | RTC `/hubs/chat/{everything}` | `member` |
 
-Not routed: ChatService's `/chats/{chatId}/file-messages` and `/graphql`, and all of FileService (#27).
+Not routed: RTC's `POST /api/messages` (see choice 6).
 
 ## Design choices
 
@@ -94,11 +99,11 @@ replaces the downstream base URL with the gateway's (`BaseUrl` in `ocelot.global
 **Decision:** RTC is routed through the gateway as well (`ocelot.rtc.json`), so the browser has a single entry point.
 
 - `/rtc/hubs/chat/{everything}` carries the SignalR hub. It is protected by `RtcHubGuard` (`Application/Security/`), a middleware that runs before Ocelot: no valid token → 401, no `role: member` → 403, and `?userId=` is replaced with the token's `sub`, so the client cannot choose who it is listening as. Browser clients send the token as `?access_token=` (WebSockets cannot carry headers); the gateway reads it for this path only and does not forward it.
-- `/rtc/messages` routes RTC's `POST /api/messages`.
+- RTC's `POST /api/messages` is not routed (see below).
 
 **Why a middleware and not the route config:** Ocelot's WebSocket proxy skips the route's `AuthenticationOptions`, `RouteClaimsRequirement` and `AddQueriesToRequest`. Tested on 24 Nov 2026: before the guard, a WebSocket with no token and `?userId=B` connected to RTC as B. They still apply to the HTTP negotiate call. WebSocket upgrades do pass through the route despite the `http` downstream scheme (101). The hub route is left out of the QoS timeout, as a long-lived connection would otherwise be cut.
 
-**Open question for #21:** RTC's `POST /api/messages` is a manual test endpoint (see the C4 model), but the gateway exposes it to every `member`. Either require `internal-service` or remove the route.
+**Why `POST /rtc/messages` was removed (#21):** RTC's `POST /api/messages` is a manual test endpoint from the ping/pong example (see the C4 model) and not part of RTC's [contract](../../apps/real-time-communication-microservice/docs/contracts.md), so no client or other team can rely on it. Nothing called it through the gateway, yet every `member` could. Requiring `internal-service` instead was rejected: other services call RTC directly on the Docker network, not through the gateway, so the route would have no caller.
 
 ## Authentication and authorization (task 02)
 
@@ -148,9 +153,9 @@ Ocelot aggregates have no authentication of their own. Protection is enforced th
 | `BreakDuration` | 5 s | Gives the service room to recover, then one trial call (half-open) |
 
 - **The circuit only opens on "the service is sick":** timeouts, connection errors, 502, 503 and 504. A 500 from a bug in one endpoint or a 4xx is an answer from a working service.
-- **One circuit per downstream service** (host:port), so a slow ChatService does not stop calls to RTC.
+- **One circuit per downstream service** (host:port), so a slow ChatService does not stop calls to FileService.
 - **Answers from the gateway:** 504 when the timeout hits, and 503 with `Retry-After` while the circuit is open – then ChatService is not called at all.
-- **Routes opt in** with `"DelegatingHandlers": ["DownstreamQoSHandler"]`: all chat routes and `POST /rtc/messages`. The SignalR hub route does not, because long-polling requests are meant to stay open longer than the timeout. New routes must opt in too.
+- **Routes opt in** with `"DelegatingHandlers": ["DownstreamQoSHandler"]`: all chat and file routes. The SignalR hub route does not, because long-polling requests are meant to stay open longer than the timeout. New routes must opt in too.
 
 **Why not Ocelot's `QoSOptions`?** They need `Ocelot.Provider.Polly`, which has no stable release for Ocelot 25 (only betas built against an Ocelot beta). A `DelegatingHandler` is Ocelot's own extension point and gives the same behaviour with Polly.Core, which ChatService already uses for its ChatDB breaker. Code: [`Resilience/`](../../apps/api-gateway/src/ApiGateway/Resilience/).
 
@@ -227,7 +232,6 @@ Lessons from testing: always call the service directly first (inside Docker, see
 ## Backlog
 
 - Route `file-messages`, `/graphql` and FileService, and strip `X-User-Id` in the gateway (#27).
-- Decide what `POST /rtc/messages` should be: internal or removed (#21).
 - **GetChats** – list the chats a user is in, with unread counts but no content. Needs a new ChatService endpoint (e.g. `GET /chats` using `X-User-Id`) and an unread count based on receipts. Then it can be routed directly.
 - Consider moving the overview into ChatService as one endpoint instead of a gateway aggregate.
 - Scopes per method instead of one `member` role (choice 7).
